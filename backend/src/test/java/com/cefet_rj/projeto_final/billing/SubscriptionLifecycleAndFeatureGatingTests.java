@@ -129,12 +129,6 @@ class SubscriptionLifecycleAndFeatureGatingTests {
                         .header("Authorization", "Bearer " + managerToken))
                 .andExpect(status().isForbidden());
 
-        mockMvc.perform(post("/condominiums/" + condo.getId() + "/assistant/query")
-                        .header("Authorization", "Bearer " + residentToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("question", "horário de silêncio"))))
-                .andExpect(status().isForbidden());
-
         // 2) Consulta assinatura ativa pelo morador (retorna enabledFeatures do plano Essencial)
         mockMvc.perform(get("/condominiums/" + condo.getId() + "/subscription")
                         .header("Authorization", "Bearer " + residentToken))
@@ -150,7 +144,7 @@ class SubscriptionLifecycleAndFeatureGatingTests {
                         .header("Authorization", "Bearer " + managerToken))
                 .andExpect(status().isForbidden());
 
-        // 4) Upgrade de Essencial -> Profissional pelo síndico invalida cache e libera Financeiro/Manutenção, mantendo IA bloqueada
+        // 4) Upgrade de Essencial -> Profissional pelo síndico invalida cache e libera Financeiro/Manutenção
         mockMvc.perform(put("/manager/condominiums/" + condo.getId() + "/subscription/plan")
                         .header("Authorization", "Bearer " + managerToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -167,13 +161,7 @@ class SubscriptionLifecycleAndFeatureGatingTests {
                         .header("Authorization", "Bearer " + residentToken))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(post("/condominiums/" + condo.getId() + "/assistant/query")
-                        .header("Authorization", "Bearer " + residentToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("question", "horário de silêncio"))))
-                .andExpect(status().isForbidden());
-
-        // 5) Upgrade para Enterprise pelo Admin libera Assistente IA
+        // 5) Upgrade para Enterprise pelo Admin
         mockMvc.perform(put("/admin/subscriptions/" + condo.getId() + "/plan")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -183,12 +171,6 @@ class SubscriptionLifecycleAndFeatureGatingTests {
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.billingPlanId").value(enterprisePlan.getId()));
-
-        mockMvc.perform(post("/condominiums/" + condo.getId() + "/assistant/query")
-                        .header("Authorization", "Bearer " + residentToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("question", "horário de silêncio"))))
-                .andExpect(status().isOk());
 
         // 6) Suspensão da assinatura bloqueia Fail-Closed TODOS os módulos e zera enabledFeatures no payload
         mockMvc.perform(patch("/admin/subscriptions/" + condo.getId() + "/status")

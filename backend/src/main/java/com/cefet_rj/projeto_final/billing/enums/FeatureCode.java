@@ -16,6 +16,5 @@ public enum FeatureCode {
     ASSEMBLIES,
     SMART_LOCKERS,
     CONCIERGE_OPERATIONS,
-    EMERGENCY_SOS,
-    AI_ASSISTANT
+    EMERGENCY_SOS
 }

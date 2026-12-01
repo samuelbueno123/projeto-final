@@ -294,22 +294,6 @@ public class CommercialModulesIntegrationTests {
                 .andExpect(status().isForbidden());
     }
 
-    @Test
-    void testCondoAssistantIntelligence() throws Exception {
-        String assistantQueryJson = objectMapper.writeValueAsString(Map.of(
-                "question", "Qual é o horário de silêncio e as regras para som alto no condomínio?"
-        ));
-
-        mockMvc.perform(post("/condominiums/" + condo.getId() + "/assistant/query")
-                        .header("Authorization", "Bearer " + residentToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(assistantQueryJson))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.answer").value(org.hamcrest.Matchers.containsString("22h00")))
-                .andExpect(jsonPath("$.legalBasis").value(org.hamcrest.Matchers.containsString("Art. 1.336")))
-                .andExpect(jsonPath("$.suggestedFollowUps").isArray());
-    }
-
     private Feature getOrCreateFeature(FeatureCode code) {
         return featureRepository.findByCode(code.name()).orElseGet(() -> {
             Feature f = new Feature();
