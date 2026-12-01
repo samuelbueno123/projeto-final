@@ -231,9 +231,9 @@ public class DemoDataSeeder implements CommandLineRunner {
         createNotification(sindico1, condo1, NotificationType.ANNOUNCEMENT, "Nova Ocorrência", "Morador da unidade 102 abriu um chamado sobre iluminação.");
 
         // 9. FINANCEIRO
-        createUnitPayment(u101, new BigDecimal("850.00"), LocalDate.now().minusDays(5), UnitPaymentStatus.PAID, "Taxa Condominial - Mês Atual");
-        createUnitPayment(u102, new BigDecimal("850.00"), LocalDate.now().plusDays(10), UnitPaymentStatus.PENDING, "Taxa Condominial - Mês Atual");
-        createUnitPayment(u201, new BigDecimal("850.00"), LocalDate.now().minusDays(15), UnitPaymentStatus.OVERDUE, "Taxa Condominial - Mês Anterior");
+        createUnitPayment(u101, new BigDecimal("850.00"), LocalDate.now().minusDays(5), UnitPaymentStatus.PAID, "Taxa Condominial - Mês Atual", sindico1);
+        createUnitPayment(u102, new BigDecimal("850.00"), LocalDate.now().plusDays(10), UnitPaymentStatus.PENDING, "Taxa Condominial - Mês Atual", sindico1);
+        createUnitPayment(u201, new BigDecimal("850.00"), LocalDate.now().minusDays(15), UnitPaymentStatus.OVERDUE, "Taxa Condominial - Mês Anterior", sindico1);
 
         createExpense(condo1, "Conta de Energia Elétrica (Áreas Comuns)", "UTILITIES", new BigDecimal("4250.80"), LocalDate.now().minusDays(3));
         createExpense(condo1, "Manutenção Mensal de Elevadores", "MAINTENANCE", new BigDecimal("3100.00"), LocalDate.now().minusDays(7));
@@ -246,7 +246,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         AssemblyTopic topic1 = createAssemblyTopic(assembly, "Aprovação da Prestação de Contas 2025", "Votação para aprovação do balanço financeiro.");
         createAssemblyTopic(assembly, "Instalação de Energia Solar nas Áreas Comuns", "Investimento estimado em R$ 65.000,00.");
         AssemblyParticipant part1 = createAssemblyParticipant(assembly, morador1, u101);
-        createAssemblyVote(topic1, part1, "APPROVE");
+        createAssemblyVote(topic1, part1, "IN_FAVOR");
 
         // 11. MANUTENÇÃO E FORNECEDORES
         Supplier supplier1 = createSupplier(condo1, "ElevaTech Manutenções Ltda", "12.345.678/0001-90", "(21) 99999-1111", "contato@elevatech.com.br");
@@ -282,7 +282,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         createLocker(condo1, "ARM-01", true, pkg1);
         createMovingRequest(condo1, u202, morador4, LocalDate.now().plusDays(12), "Entrada de móveis pela manhã");
         createRenovationRequest(condo1, u101, morador1, "Troca de piso da cozinha", LocalDate.now().plusDays(15), LocalDate.now().plusDays(25));
-        createInfraction(condo1, u201, "Som alto após às 22h", new BigDecimal("250.00"));
+        createInfraction(condo1, u201, sindico1, "Som alto após às 22h", new BigDecimal("250.00"));
         createEmergencyAlert(condo1, morador3, u201, "Princípio de curto-circuito no quadro de luz");
         createUtilityReading(condo1, u101, "WATER", new BigDecimal("14.5"), LocalDate.now().minusDays(2));
 
@@ -424,13 +424,15 @@ public class DemoDataSeeder implements CommandLineRunner {
         notificationRepository.save(n);
     }
 
-    private void createUnitPayment(Unit unit, BigDecimal amount, LocalDate dueDate, UnitPaymentStatus status, String desc) {
+    private void createUnitPayment(Unit unit, BigDecimal amount, LocalDate dueDate, UnitPaymentStatus status, String desc, User updatedBy) {
         UnitPayment p = new UnitPayment();
         p.setUnit(unit);
         p.setAmount(amount);
         p.setDueDate(dueDate);
         p.setStatus(status);
         p.setInvoiceTitle(desc);
+        p.setUpdatedAt(LocalDateTime.now());
+        p.setUpdatedBy(updatedBy);
         unitPaymentRepository.save(p);
     }
 
@@ -506,6 +508,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         e.setName(name);
         e.setManufacturer(brand);
         e.setLocation(location);
+        e.setNextMaintenanceDate(LocalDate.now().plusDays(30));
         return equipmentRepository.save(e);
     }
 
@@ -513,6 +516,9 @@ public class DemoDataSeeder implements CommandLineRunner {
         MaintenanceOrder o = new MaintenanceOrder();
         o.setCondominium(condo);
         o.setEquipment(equip);
+        o.setSupplier(supplier);
+        o.setTitle("Manutenção " + equip.getName());
+        o.setCategory("ELEVADORES");
         o.setContractorName(supplier.getCompanyName());
         o.setContractorContact(supplier.getPhone());
         o.setDescription(desc);
@@ -536,6 +542,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         c.setCondominium(condo);
         c.setSupplier(supplier);
         c.setTitle(title);
+        c.setCategory("ELEVADORES");
         c.setMonthlyValue(monthlyValue);
         c.setStartDate(LocalDate.now().minusMonths(6));
         c.setEndDate(LocalDate.now().plusMonths(6));
@@ -547,6 +554,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         t.setCondominium(condo);
         t.setUnit(unit);
         t.setAuthor(reporter);
+        t.setCategory("MANUTENCAO");
         t.setTitle(title);
         t.setDescription(desc);
         t.setStatus(status);
@@ -561,6 +569,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         v.setVisitorName(name);
         v.setDocumentNumber(doc);
         v.setVisitorType(type);
+        v.setAccessCode("VIS-2026-001");
         v.setNotes(reason);
         visitorAccessRepository.save(v);
     }
@@ -571,6 +580,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         g.setReservation(res);
         g.setHost(owner);
         g.setEventTitle(title);
+        g.setEventDate(res.getStartAt());
         return eventGuestListRepository.save(g);
     }
 
@@ -679,6 +689,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         m.setCondominium(condo);
         m.setSender(resident);
         m.setRecipient(doorman);
+        m.setSenderRole("ROLE_RESIDENT");
         m.setMessage(msg);
         doormanChatRepository.save(m);
     }
@@ -706,6 +717,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         SmartLockerCompartment l = new SmartLockerCompartment();
         l.setCondominium(condo);
         l.setCompartmentNumber(code);
+        l.setPinCode("4829");
         l.setStatus(occupied ? "OCCUPIED" : "AVAILABLE");
         l.setUnit(pkg.getUnit());
         l.setRecipient(pkg.getRecipient());
@@ -735,10 +747,11 @@ public class DemoDataSeeder implements CommandLineRunner {
         renovationRequestRepository.save(r);
     }
 
-    private void createInfraction(Condominium condo, Unit unit, String reason, BigDecimal fine) {
+    private void createInfraction(Condominium condo, Unit unit, User issuedBy, String reason, BigDecimal fine) {
         CondominiumInfraction i = new CondominiumInfraction();
         i.setCondominium(condo);
         i.setUnit(unit);
+        i.setIssuedBy(issuedBy);
         i.setTitle("Notificação de Infração");
         i.setDescription(reason);
         i.setPenaltyAmount(fine);
@@ -760,6 +773,10 @@ public class DemoDataSeeder implements CommandLineRunner {
         r.setCondominium(condo);
         r.setUnit(unit);
         r.setUtilityType(type);
+        r.setYear(date.getYear());
+        r.setMonth(date.getMonthValue());
+        r.setPreviousReading(new BigDecimal("100.00"));
+        r.setCurrentReading(new BigDecimal("100.00").add(value));
         r.setConsumption(value);
         r.setReadingDate(date);
         utilityReadingRepository.save(r);
