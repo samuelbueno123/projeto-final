@@ -388,6 +388,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         r.setEndAt(end);
         r.setStatus(status);
         r.setNotes(notes);
+        r.setCreatedAt(LocalDateTime.now());
         return reservationRepository.save(r);
     }
 
