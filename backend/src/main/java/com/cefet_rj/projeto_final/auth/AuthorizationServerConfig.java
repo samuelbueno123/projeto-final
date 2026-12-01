@@ -1,13 +1,15 @@
 package com.cefet_rj.projeto_final.auth;
 
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.interfaces.RSAPrivateKey;
-import java.security.interfaces.RSAPublicKey;
 import java.time.Duration;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.UUID;
 
+import com.cefet_rj.projeto_final.auth.security.PersistentRsaKeyService;
+import com.cefet_rj.projeto_final.users.entities.Role;
+import com.cefet_rj.projeto_final.users.repositories.UserRepository;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.authorization.token.OAuth2RefreshTokenGenerator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,12 +23,9 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.OAuth2Token;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
-import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationConsentService;
-import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService;
-import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientAuthenticationToken;
-import org.springframework.security.oauth2.server.authorization.client.InMemoryRegisteredClientRepository;
+import org.springframework.security.oauth2.server.authorization.client.JdbcRegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.config.annotation.web.configuration.OAuth2AuthorizationServerConfiguration;
@@ -42,13 +41,16 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Acce
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenCustomizer;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 import org.springframework.security.web.SecurityFilterChain;
-
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import com.cefet_rj.projeto_final.auth.customgrant.CustomPasswordAuthenticationConverter;
 import com.cefet_rj.projeto_final.auth.customgrant.CustomPasswordAuthenticationProvider;
 import com.cefet_rj.projeto_final.auth.customgrant.CustomUserAuthorities;
 import com.nimbusds.jose.jwk.*;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.server.authorization.JdbcOAuth2AuthorizationService;
 
 @Configuration
 public class AuthorizationServerConfig {
@@ -65,6 +67,9 @@ public class AuthorizationServerConfig {
     @Value("${security.jwt.duration}")
     private Integer jwtDurationSeconds;
 
+    @Value("${security.jwt.refresh-duration}")
+    private Integer refreshTokenDurationSeconds;
+
     @Bean
     @Order(1)
     public SecurityFilterChain authorizationServerSecurityFilterChain(
@@ -72,10 +77,15 @@ public class AuthorizationServerConfig {
             OAuth2AuthorizationService authorizationService,
             OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
             UserDetailsService userDetailsService,
-            PasswordEncoder passwordEncoder
+            PasswordEncoder passwordEncoder,
+            CorsConfigurationSource corsConfigurationSource,
+            com.cefet_rj.projeto_final.shared.observability.AuditLogService auditLogService,
+            com.cefet_rj.projeto_final.shared.observability.OperationalMetricsService metricsService
     ) throws Exception {
 
         OAuth2AuthorizationServerConfiguration.applyDefaultSecurity(http);
+
+        http.cors(cors -> cors.configurationSource(corsConfigurationSource));
 
         http.getConfigurer(OAuth2AuthorizationServerConfigurer.class)
                 .tokenEndpoint(tokenEndpoint ->
@@ -87,7 +97,9 @@ public class AuthorizationServerConfig {
                                                 authorizationService,
                                                 tokenGenerator,
                                                 userDetailsService,
-                                                passwordEncoder
+                                                passwordEncoder,
+                                                auditLogService,
+                                                metricsService
                                         )
                                 )
                 );
@@ -99,38 +111,98 @@ public class AuthorizationServerConfig {
     }
 
     @Bean
-    public OAuth2AuthorizationService authorizationService() {
-        return new InMemoryOAuth2AuthorizationService();
-    }
+    public OAuth2AuthorizationService authorizationService(
+            JdbcTemplate jdbcTemplate,
+            RegisteredClientRepository registeredClientRepository
+    ) {
 
-    @Bean
-    public OAuth2AuthorizationConsentService authorizationConsentService() {
-        return new InMemoryOAuth2AuthorizationConsentService();
+        return new JdbcOAuth2AuthorizationService(
+                jdbcTemplate,
+                registeredClientRepository
+        );
     }
 
     @Bean
     public RegisteredClientRepository registeredClientRepository(
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            JdbcTemplate jdbcTemplate,
+            org.springframework.core.env.Environment environment) {
+
+        JdbcRegisteredClientRepository repository =
+                new JdbcRegisteredClientRepository(jdbcTemplate);
+
+        upsertRegisteredClient(repository, passwordEncoder, clientId, clientSecret);
+
+        if (environment.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))) {
+            if (!"myclientid".equals(clientId)) {
+                upsertRegisteredClient(repository, passwordEncoder, "myclientid", "myclientsecret");
+            }
+            if (!"ancora-app".equals(clientId)) {
+                upsertRegisteredClient(repository, passwordEncoder, "ancora-app", clientSecret);
+            }
+        }
+
+        return repository;
+    }
+
+    private void upsertRegisteredClient(
+            JdbcRegisteredClientRepository repository,
+            PasswordEncoder passwordEncoder,
+            String targetClientId,
+            String targetClientSecret) {
+
+        RegisteredClient existingClient =
+                repository.findByClientId(targetClientId);
+
+        if (existingClient != null
+                && existingClient.getClientSecret() != null
+                && passwordEncoder.matches(targetClientSecret, existingClient.getClientSecret())) {
+            return;
+        }
+
+        String recordId = existingClient != null
+                ? existingClient.getId()
+                : UUID.randomUUID().toString();
 
         RegisteredClient client = RegisteredClient
-                .withId(UUID.randomUUID().toString())
-                .clientId(clientId)
-                .clientSecret(passwordEncoder.encode(clientSecret))
+                .withId(recordId)
+                .clientId(targetClientId)
+                .clientSecret(passwordEncoder.encode(targetClientSecret))
+                .clientAuthenticationMethod(
+                        ClientAuthenticationMethod.CLIENT_SECRET_BASIC
+                )
                 .authorizationGrantType(PASSWORD_GRANT)
+                .authorizationGrantType(
+                        AuthorizationGrantType.REFRESH_TOKEN
+                )
                 .scope("read")
                 .scope("write")
                 .tokenSettings(tokenSettings())
-                .clientSettings(ClientSettings.builder().build())
+                .clientSettings(
+                        ClientSettings.builder().build()
+                )
                 .build();
 
-        return new InMemoryRegisteredClientRepository(client);
+        repository.save(client);
     }
 
     @Bean
     public TokenSettings tokenSettings() {
         return TokenSettings.builder()
-                .accessTokenFormat(OAuth2TokenFormat.SELF_CONTAINED)
-                .accessTokenTimeToLive(Duration.ofSeconds(jwtDurationSeconds))
+                .accessTokenFormat(
+                        OAuth2TokenFormat.SELF_CONTAINED
+                )
+                .accessTokenTimeToLive(
+                        Duration.ofSeconds(
+                                jwtDurationSeconds
+                        )
+                )
+                .refreshTokenTimeToLive(
+                        Duration.ofSeconds(
+                                refreshTokenDurationSeconds
+                        )
+                )
+                .reuseRefreshTokens(false)
                 .build();
     }
 
@@ -152,33 +224,76 @@ public class AuthorizationServerConfig {
         OAuth2AccessTokenGenerator accessTokenGenerator =
                 new OAuth2AccessTokenGenerator();
 
+        OAuth2RefreshTokenGenerator refreshTokenGenerator =
+                new OAuth2RefreshTokenGenerator();
+
         return new DelegatingOAuth2TokenGenerator(
                 jwtGenerator,
-                accessTokenGenerator
+                accessTokenGenerator,
+                refreshTokenGenerator
         );
     }
 
     @Bean
-    public OAuth2TokenCustomizer<JwtEncodingContext> tokenCustomizer() {
+    public OAuth2TokenCustomizer<JwtEncodingContext> tokenCustomizer(UserRepository userRepository) {
 
         return context -> {
 
-            OAuth2ClientAuthenticationToken principal = context.getPrincipal();
-
-            CustomUserAuthorities user =
-                    (CustomUserAuthorities) principal.getDetails();
-
-            List<String> authorities = user.getAuthorities()
-                    .stream()
-                    .map(GrantedAuthority::getAuthority)
-                    .toList();
-
-            if ("access_token".equals(context.getTokenType().getValue())) {
-
-                context.getClaims()
-                        .claim("authorities", authorities)
-                        .claim("username", user.getUsername());
+            if (!"access_token".equals(
+                    context.getTokenType().getValue()
+            )) {
+                return;
             }
+
+            Authentication principal =
+                    context.getPrincipal();
+
+            String username;
+            List<String> authorities;
+
+            if (principal instanceof OAuth2ClientAuthenticationToken clientPrincipal
+                    && clientPrincipal.getDetails()
+                    instanceof CustomUserAuthorities customUser) {
+
+                username =
+                        customUser.getUsername();
+
+                authorities =
+                        new ArrayList<>(
+                                customUser.getAuthorities()
+                                        .stream()
+                                        .map(GrantedAuthority::getAuthority)
+                                        .toList()
+                        );
+
+            } else {
+
+                username =
+                        principal.getName();
+
+                authorities =
+                        new ArrayList<>(
+                                principal.getAuthorities()
+                                        .stream()
+                                        .map(GrantedAuthority::getAuthority)
+                                        .toList()
+                        );
+            }
+
+            if (username != null && !username.isBlank()) {
+                var userOpt = userRepository.findByEmailIgnoreCase(username);
+                if (userOpt.isPresent()) {
+                    authorities = new ArrayList<>(
+                            userOpt.get().getRoles().stream()
+                                    .map(Role::getAuthority)
+                                    .toList()
+                    );
+                }
+            }
+
+            context.getClaims()
+                    .claim("authorities", authorities)
+                    .claim("username", username);
         };
     }
 
@@ -188,38 +303,17 @@ public class AuthorizationServerConfig {
     }
 
     @Bean
-    public JWKSource<SecurityContext> jwkSource() {
+    public JWKSource<SecurityContext> jwkSource(
+            PersistentRsaKeyService rsaKeyService
+    ) {
 
-        RSAKey rsaKey = generateRsa();
-        JWKSet jwkSet = new JWKSet(rsaKey);
+        RSAKey rsaKey =
+                rsaKeyService.loadOrCreate();
 
-        return (selector, context) -> selector.select(jwkSet);
-    }
+        JWKSet jwkSet =
+                new JWKSet(rsaKey);
 
-    private static RSAKey generateRsa() {
-
-        KeyPair keyPair = generateRsaKey();
-
-        return new RSAKey.Builder((RSAPublicKey) keyPair.getPublic())
-                .privateKey((RSAPrivateKey) keyPair.getPrivate())
-                .keyID(UUID.randomUUID().toString())
-                .build();
-    }
-
-    private static KeyPair generateRsaKey() {
-
-        try {
-
-            KeyPairGenerator generator =
-                    KeyPairGenerator.getInstance("RSA");
-
-            generator.initialize(2048);
-
-            return generator.generateKeyPair();
-
-        } catch (Exception ex) {
-
-            throw new IllegalStateException(ex);
-        }
+        return (selector, context) ->
+                selector.select(jwkSet);
     }
 }

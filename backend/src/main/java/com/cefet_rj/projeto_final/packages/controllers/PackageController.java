@@ -4,6 +4,7 @@ import com.cefet_rj.projeto_final.packages.dtos.PackageDTO;
 import com.cefet_rj.projeto_final.packages.dtos.PackageInsertDTO;
 import com.cefet_rj.projeto_final.packages.dtos.PackageUpdateDTO;
 import com.cefet_rj.projeto_final.packages.services.PackageService;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -12,12 +13,18 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 import java.net.URI;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/packages")
 @RequiredArgsConstructor
+@Tag(
+        name = "Packages",
+        description = "Gerenciamento e ciclo de vida de encomendas"
+)
 public class PackageController {
 
     private final PackageService packageService;
@@ -40,17 +47,20 @@ public class PackageController {
         return ResponseEntity.ok().body(list);
     }
 
-    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'DOORMAN')")
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/{id}")
     public ResponseEntity<PackageDTO> findById(@PathVariable Long id){
         PackageDTO dto = packageService.findById(id);
         return ResponseEntity.ok().body(dto);
     }
 
-    @PreAuthorize("hasRole('RESIDENT')")
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/my")
-    public ResponseEntity<Page<PackageDTO>> findMyPackages(Pageable pageable) {
-        Page<PackageDTO> list = packageService.findMyPackages(pageable);
+    public ResponseEntity<Page<PackageDTO>> findMyPackages(
+            @RequestParam(required = false) Long condominiumId,
+            Pageable pageable
+    ) {
+        Page<PackageDTO> list = packageService.findMyPackages(condominiumId, pageable);
         return ResponseEntity.ok(list);
     }
 
@@ -64,7 +74,7 @@ public class PackageController {
         return ResponseEntity.created(uri).body(newDto);
     }
 
-    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'DOORMAN')")
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/expected")
     public ResponseEntity<PackageDTO> insertExpected(@Valid @RequestBody PackageInsertDTO dto) {
         PackageDTO newDto = packageService.registerExpected(dto);
@@ -93,23 +103,49 @@ public class PackageController {
 
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'DOORMAN')")
     @PatchMapping("/{id}/receive")
+    @Operation(
+            summary = "Marcar encomenda como recebida",
+            description = "Transiciona uma encomenda para o status RECEIVED."
+    )
     public ResponseEntity<PackageDTO> receive(@PathVariable Long id) {
         return ResponseEntity.ok(packageService.receive(id));
     }
 
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'DOORMAN')")
     @PatchMapping("/{id}/notify")
+    @Operation(
+            summary = "Marcar morador como notificado",
+            description = "Transiciona a encomenda para NOTIFIED e pode gerar notificação conforme o plano do condomínio."
+    )
     public ResponseEntity<PackageDTO> notify(@PathVariable Long id) {
         return ResponseEntity.ok(packageService.notify(id));
     }
 
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'DOORMAN')")
     @PatchMapping("/{id}/pickup")
+    @Operation(
+            summary = "Registrar retirada",
+            description = "Marca a encomenda como retirada pelo destinatário."
+    )
     public ResponseEntity<PackageDTO> pickUp(@PathVariable Long id) {
         return ResponseEntity.ok(packageService.pickUp(id));
     }
 
-    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'DOORMAN')")
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/{id}/request-pickup")
+    @Operation(
+            summary = "Solicitar separação para retirada na portaria",
+            description = "Morador avisa a portaria que irá retirar a encomenda ou autoriza terceiro."
+    )
+    public ResponseEntity<PackageDTO> requestPickup(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, String> body
+    ) {
+        String note = body != null ? body.get("note") : null;
+        return ResponseEntity.ok(packageService.requestPickup(id, note));
+    }
+
+    @PreAuthorize("isAuthenticated()")
     @PatchMapping("/{id}/cancel")
     public ResponseEntity<PackageDTO> cancel(@PathVariable Long id) {
         return ResponseEntity.ok(packageService.cancel(id));

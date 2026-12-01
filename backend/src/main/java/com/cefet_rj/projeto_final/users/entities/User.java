@@ -39,6 +39,22 @@ public class User implements UserDetails {
     @Column(nullable = false)
     private String password;
 
+    @Setter
+    @Column(name = "profile_image", length = 500)
+    private String profileImage;
+
+    @Setter
+    @Column(name = "theme_preference", length = 20)
+    private String themePreference = "SYSTEM";
+
+    @Setter
+    @Column(length = 32)
+    private String phone;
+
+    @Setter
+    @Column(name = "google_subject", unique = true)
+    private String googleSubject;
+
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(
             name = "tb_user_role",

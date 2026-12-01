@@ -18,7 +18,7 @@ public class AuthenticatedUserService {
                 .getAuthentication()
                 .getName();
 
-        return userRepository.findByEmail(email)
-                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found"));
+        return userRepository.findByEmailIgnoreCase(email)
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found: " + email));
     }
 }

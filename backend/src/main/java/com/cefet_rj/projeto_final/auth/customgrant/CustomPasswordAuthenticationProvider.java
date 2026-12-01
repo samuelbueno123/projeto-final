@@ -3,8 +3,11 @@ package com.cefet_rj.projeto_final.auth.customgrant;
 import java.security.Principal;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.ArrayList;
 
 import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.oauth2.core.OAuth2RefreshToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -29,6 +32,7 @@ import org.springframework.security.oauth2.server.authorization.token.DefaultOAu
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenContext;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 import org.springframework.util.Assert;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 
 public class CustomPasswordAuthenticationProvider implements AuthenticationProvider {
 
@@ -42,12 +46,24 @@ public class CustomPasswordAuthenticationProvider implements AuthenticationProvi
     private final OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator;
     private final UserDetailsService userDetailsService;
     private final PasswordEncoder passwordEncoder;
+    private final com.cefet_rj.projeto_final.shared.observability.AuditLogService auditLogService;
+    private final com.cefet_rj.projeto_final.shared.observability.OperationalMetricsService metricsService;
 
     public CustomPasswordAuthenticationProvider(
             OAuth2AuthorizationService authorizationService,
             OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
             UserDetailsService userDetailsService,
             PasswordEncoder passwordEncoder) {
+        this(authorizationService, tokenGenerator, userDetailsService, passwordEncoder, null, null);
+    }
+
+    public CustomPasswordAuthenticationProvider(
+            OAuth2AuthorizationService authorizationService,
+            OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
+            UserDetailsService userDetailsService,
+            PasswordEncoder passwordEncoder,
+            com.cefet_rj.projeto_final.shared.observability.AuditLogService auditLogService,
+            com.cefet_rj.projeto_final.shared.observability.OperationalMetricsService metricsService) {
 
         Assert.notNull(authorizationService, "authorizationService cannot be null");
         Assert.notNull(tokenGenerator, "tokenGenerator cannot be null");
@@ -58,6 +74,8 @@ public class CustomPasswordAuthenticationProvider implements AuthenticationProvi
         this.tokenGenerator = tokenGenerator;
         this.userDetailsService = userDetailsService;
         this.passwordEncoder = passwordEncoder;
+        this.auditLogService = auditLogService;
+        this.metricsService = metricsService;
     }
 
     @Override
@@ -84,17 +102,85 @@ public class CustomPasswordAuthenticationProvider implements AuthenticationProvi
         try {
             user = userDetailsService.loadUserByUsername(username);
         } catch (Exception e) {
+            if (auditLogService != null) {
+                auditLogService.logAuthentication(username, false, null, "USER_NOT_FOUND");
+            }
+            if (metricsService != null) {
+                metricsService.recordLoginFailure("USER_NOT_FOUND");
+            }
             throw invalidGrant("Invalid credentials");
         }
 
         if (!passwordEncoder.matches(password, user.getPassword())) {
+            if (auditLogService != null) {
+                auditLogService.logAuthentication(username, false, null, "BAD_CREDENTIALS");
+            }
+            if (metricsService != null) {
+                metricsService.recordLoginFailure("BAD_CREDENTIALS");
+            }
             throw invalidGrant("Invalid credentials");
         }
 
-        Set<String> authorizedScopes = new HashSet<>(registeredClient.getScopes());
+        if (auditLogService != null) {
+            auditLogService.logAuthentication(username, true, null, "PASSWORD_GRANT_SUCCESS");
+        }
+        if (metricsService != null) {
+            metricsService.recordLoginSuccess();
+        }
+
+        Set<String> requestedScopes =
+                authRequest.getScopes();
+
+        Set<String> authorizedScopes;
+
+        if (requestedScopes == null
+                || requestedScopes.isEmpty()) {
+
+            authorizedScopes =
+                    new HashSet<>(
+                            registeredClient.getScopes()
+                    );
+
+        } else {
+
+            if (!registeredClient
+                    .getScopes()
+                    .containsAll(
+                            requestedScopes
+                    )) {
+
+                throw new OAuth2AuthenticationException(
+                        OAuth2ErrorCodes.INVALID_SCOPE
+                );
+            }
+
+            authorizedScopes =
+                    new HashSet<>(
+                            requestedScopes
+                    );
+        }
 
         CustomUserAuthorities customUser =
                 new CustomUserAuthorities(username, user.getAuthorities());
+
+        var persistedAuthorities =
+                new ArrayList<>(
+                        user.getAuthorities()
+                                .stream()
+                                .map(authority ->
+                                        new SimpleGrantedAuthority(
+                                                authority.getAuthority()
+                                        )
+                                )
+                                .toList()
+                );
+
+        Authentication userPrincipal =
+                UsernamePasswordAuthenticationToken.authenticated(
+                        username,
+                        null,
+                        persistedAuthorities
+                );
 
         clientPrincipal.setDetails(customUser);
 
@@ -114,10 +200,10 @@ public class CustomPasswordAuthenticationProvider implements AuthenticationProvi
 
         OAuth2Authorization.Builder authorizationBuilder =
                 OAuth2Authorization.withRegisteredClient(registeredClient)
-                        .principalName(clientPrincipal.getName())
+                        .principalName(username)
                         .authorizationGrantType(PASSWORD_GRANT_TYPE)
                         .authorizedScopes(authorizedScopes)
-                        .attribute(Principal.class.getName(), clientPrincipal);
+                        .attribute(Principal.class.getName(), userPrincipal);
 
         OAuth2TokenContext tokenContext =
                 tokenContextBuilder
@@ -155,13 +241,49 @@ public class CustomPasswordAuthenticationProvider implements AuthenticationProvi
             authorizationBuilder.accessToken(accessToken);
         }
 
-        OAuth2Authorization authorization = authorizationBuilder.build();
-        authorizationService.save(authorization);
+        OAuth2TokenContext refreshTokenContext =
+                tokenContextBuilder
+                        .tokenType(
+                                OAuth2TokenType.REFRESH_TOKEN
+                        )
+                        .build();
+
+        OAuth2Token generatedRefreshToken =
+                tokenGenerator.generate(
+                        refreshTokenContext
+                );
+
+        if (!(generatedRefreshToken
+                instanceof OAuth2RefreshToken refreshToken)) {
+
+            OAuth2Error error =
+                    new OAuth2Error(
+                            OAuth2ErrorCodes.SERVER_ERROR,
+                            "The token generator failed to generate the refresh token.",
+                            ERROR_URI
+                    );
+
+            throw new OAuth2AuthenticationException(
+                    error
+            );
+        }
+
+        authorizationBuilder.refreshToken(
+                refreshToken
+        );
+
+        OAuth2Authorization authorization =
+                authorizationBuilder.build();
+
+        authorizationService.save(
+                authorization
+        );
 
         return new OAuth2AccessTokenAuthenticationToken(
                 registeredClient,
                 clientPrincipal,
-                accessToken
+                accessToken,
+                refreshToken
         );
     }
 

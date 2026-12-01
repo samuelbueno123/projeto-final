@@ -21,6 +21,9 @@ public class Reservation {
     @EqualsAndHashCode.Include
     private Long id;
 
+    @Version
+    private Long version;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "common_area_id", nullable = false)
     private CommonArea commonArea;
@@ -43,4 +46,32 @@ public class Reservation {
     private LocalDateTime createdAt;
 
     private LocalDateTime cancelledAt;
+
+    @Column(name = "contact_phone", length = 20)
+    private String contactPhone;
+
+    @Column(length = 500)
+    private String notes;
+
+    @Column(name = "rejection_reason", length = 500)
+    private String rejectionReason;
+
+    @Column(name = "counter_proposal_notes", length = 500)
+    private String counterProposalNotes;
+
+    @Column(name = "proposed_start_at")
+    private LocalDateTime proposedStartAt;
+
+    @Column(name = "proposed_end_at")
+    private LocalDateTime proposedEndAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reviewed_by_id")
+    private User reviewedBy;
+
+    @Column(name = "reviewed_at")
+    private LocalDateTime reviewedAt;
+
+    @Column(name = "waitlist_position")
+    private Integer waitlistPosition;
 }

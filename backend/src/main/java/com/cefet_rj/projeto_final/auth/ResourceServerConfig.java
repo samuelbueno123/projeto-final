@@ -1,19 +1,25 @@
 package com.cefet_rj.projeto_final.auth;
 
 import java.util.Arrays;
+import java.util.Collection;
 
+import com.cefet_rj.projeto_final.users.repositories.UserRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.security.servlet.PathRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
@@ -44,26 +50,57 @@ public class ResourceServerConfig {
 
     @Bean
     @Order(3)
-    public SecurityFilterChain resourceServerSecurityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain resourceServerSecurityFilterChain(
+            HttpSecurity http,
+            JwtAuthenticationConverter jwtAuthenticationConverter,
+            Environment environment
+    ) throws Exception {
+
+        boolean isDevOrTest = environment.acceptsProfiles(Profiles.of("dev", "test"));
 
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
-                .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/h2-console/**").permitAll()
-                        .requestMatchers("/oauth2/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/users").permitAll()
-                        .anyRequest().authenticated()
+                .headers(headers -> headers
+                        .frameOptions(HeadersConfigurer.FrameOptionsConfig::sameOrigin)
+                        .contentTypeOptions(org.springframework.security.config.Customizer.withDefaults())
                 )
+                .authorizeHttpRequests(authorize -> {
+                    if (isDevOrTest) {
+                        authorize.requestMatchers("/h2-console/**").permitAll();
+                    }
+                    authorize
+                            .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                            .requestMatchers("/actuator/**").hasAuthority("ROLE_ADMIN")
+                            .requestMatchers("/oauth2/**").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/auth/google").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/media/pictures/**").permitAll()
+                            .requestMatchers(
+                                    "/v3/api-docs/**",
+                                    "/swagger-ui/**",
+                                    "/swagger-ui.html"
+                            ).access((authentication, context) -> isDevOrTest
+                                    ? new org.springframework.security.authorization.AuthorizationDecision(true)
+                                    : org.springframework.security.authorization.AuthorityAuthorizationManager
+                                            .<org.springframework.security.web.access.intercept.RequestAuthorizationContext>hasAuthority("ROLE_ADMIN")
+                                            .check(authentication, context))
+                            .requestMatchers(
+                                    HttpMethod.POST,
+                                    "/users"
+                            ).permitAll()
+                            .anyRequest().authenticated();
+                })
                 .oauth2ResourceServer(oauth2 -> oauth2
-                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
                 );
 
         return http.build();
     }
 
     @Bean
-    public JwtAuthenticationConverter jwtAuthenticationConverter() {
+    public JwtAuthenticationConverter jwtAuthenticationConverter(
+            com.cefet_rj.projeto_final.auth.security.CachedUserAuthService cachedUserAuthService
+    ) {
 
         JwtGrantedAuthoritiesConverter authoritiesConverter =
                 new JwtGrantedAuthoritiesConverter();
@@ -75,7 +112,18 @@ public class ResourceServerConfig {
                 new JwtAuthenticationConverter();
 
         jwtConverter.setPrincipalClaimName("username");
-        jwtConverter.setJwtGrantedAuthoritiesConverter(authoritiesConverter);
+        jwtConverter.setJwtGrantedAuthoritiesConverter(jwt -> {
+            String username = jwt.getClaimAsString("username");
+            if (username == null || username.isBlank()) {
+                username = jwt.getSubject();
+            }
+            if (username != null && !username.isBlank()) {
+                return cachedUserAuthService.getAuthorityNamesByEmail(username).stream()
+                        .map(authority -> (GrantedAuthority) new SimpleGrantedAuthority(authority))
+                        .toList();
+            }
+            return authoritiesConverter.convert(jwt);
+        });
 
         return jwtConverter;
     }
@@ -84,9 +132,13 @@ public class ResourceServerConfig {
     CorsConfigurationSource corsConfigurationSource() {
 
         CorsConfiguration corsConfig = new CorsConfiguration();
-        corsConfig.setAllowedOriginPatterns(Arrays.asList(corsOrigins.split(",")));
-        corsConfig.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH"));
-        corsConfig.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type"));
+        corsConfig.setAllowedOriginPatterns(Arrays.stream(corsOrigins.split(","))
+                .map(String::trim)
+                .filter(origin -> !origin.isEmpty())
+                .toList());
+        corsConfig.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"));
+        corsConfig.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "Accept", "Cache-Control", "Last-Event-ID", "X-Requested-With", "Origin", "X-Correlation-ID", "X-Request-ID"));
+        corsConfig.setExposedHeaders(Arrays.asList("X-Correlation-ID", "X-Request-ID"));
         corsConfig.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source =
@@ -96,4 +148,3 @@ public class ResourceServerConfig {
         return source;
     }
 }
-
