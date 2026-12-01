@@ -635,11 +635,31 @@ public class ResourceExceptionHandler {
         return ResponseEntity.status(status).body(error);
     }
 
+    @ExceptionHandler({
+            org.springframework.web.context.request.async.AsyncRequestNotUsableException.class,
+            org.springframework.web.context.request.async.AsyncRequestTimeoutException.class,
+            org.apache.catalina.connector.ClientAbortException.class
+    })
+    public ResponseEntity<Void> clientDisconnected(
+            Exception exception,
+            HttpServletRequest request
+    ) {
+        log.debug("Client disconnected or async stream timed out [path={}]: {}",
+                request.getRequestURI(), exception.getMessage());
+        return null;
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<StandardError> genericException(
             Exception exception,
             HttpServletRequest request
     ) {
+        if (isClientDisconnectOrSse(exception, request)) {
+            log.debug("Ignoring client disconnect on streaming/async response [path={}]: {}",
+                    request.getRequestURI(), exception.getMessage());
+            return null;
+        }
+
         HttpStatus status = HttpStatus.INTERNAL_SERVER_ERROR;
         String correlationId = getCorrelationId(request);
 
@@ -668,5 +688,30 @@ public class ResourceExceptionHandler {
         );
 
         return ResponseEntity.status(status).body(error);
+    }
+
+    private boolean isClientDisconnectOrSse(Throwable exception, HttpServletRequest request) {
+        String accept = request.getHeader("Accept");
+        if (accept != null && accept.contains("text/event-stream")) {
+            return true;
+        }
+        String uri = request.getRequestURI();
+        if (uri != null && (uri.endsWith("/realtime/events")
+                || uri.endsWith("/realtime/subscribe")
+                || uri.endsWith("/admin/telemetry/stream"))) {
+            return true;
+        }
+        Throwable cursor = exception;
+        while (cursor != null) {
+            if (cursor instanceof java.io.IOException) {
+                String msg = cursor.getMessage();
+                if (msg != null && (msg.toLowerCase().contains("broken pipe")
+                        || msg.toLowerCase().contains("connection reset"))) {
+                    return true;
+                }
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 }

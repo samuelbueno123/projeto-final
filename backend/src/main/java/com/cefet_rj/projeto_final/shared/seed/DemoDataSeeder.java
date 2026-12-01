@@ -13,7 +13,11 @@ import com.cefet_rj.projeto_final.assemblies.repositories.AssemblyTopicRepositor
 import com.cefet_rj.projeto_final.assemblies.repositories.AssemblyVoteRepository;
 import com.cefet_rj.projeto_final.assemblies.repositories.CondominiumAssemblyRepository;
 import com.cefet_rj.projeto_final.billing.entities.BillingPlan;
+import com.cefet_rj.projeto_final.billing.entities.CondominiumSubscription;
+import com.cefet_rj.projeto_final.billing.enums.BillingCycle;
+import com.cefet_rj.projeto_final.billing.enums.SubscriptionStatus;
 import com.cefet_rj.projeto_final.billing.repositories.BillingPlanRepository;
+import com.cefet_rj.projeto_final.billing.repositories.CondominiumSubscriptionRepository;
 import com.cefet_rj.projeto_final.community.entities.*;
 import com.cefet_rj.projeto_final.community.repositories.*;
 import com.cefet_rj.projeto_final.condominiums.entities.*;
@@ -77,6 +81,7 @@ public class DemoDataSeeder implements CommandLineRunner {
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final BillingPlanRepository billingPlanRepository;
+    private final CondominiumSubscriptionRepository subscriptionRepository;
     private final CondominiumRepository condominiumRepository;
     private final SectorRepository sectorRepository;
     private final UnitRepository unitRepository;
@@ -137,7 +142,8 @@ public class DemoDataSeeder implements CommandLineRunner {
         });
 
         if (userRepository.findByEmail("sindico@demo.com").isPresent()) {
-            log.info("[DemoDataSeeder] Dados de demonstração já existem. Pulando seed.");
+            condominiumRepository.findAll().forEach(this::ensureSubscriptionExists);
+            log.info("[DemoDataSeeder] Dados de demonstração já existem. Senha admin sincronizada.");
             return;
         }
 
@@ -168,6 +174,10 @@ public class DemoDataSeeder implements CommandLineRunner {
         Condominium condo1 = createCondominium("Residencial Jardim das Palmeiras", "Av. das Américas, 4500 - Barra da Tijuca, RJ", planEnterprise, true);
         Condominium condo2 = createCondominium("Condomínio Parque das Águas", "Rua Marquês de Paraná, 120 - Niterói, RJ", planPro, true);
         Condominium condo3 = createCondominium("Edifício Horizonte Azul", "Av. Atlântica, 2100 - Copacabana, RJ", planBasic, true);
+
+        ensureSubscriptionExists(condo1);
+        ensureSubscriptionExists(condo2);
+        ensureSubscriptionExists(condo3);
 
         // 3. SETORES E UNIDADES
         Sector c1BlocoA = createSector("Bloco A", SectorStructuralType.BLOCK, condo1);
@@ -203,6 +213,7 @@ public class DemoDataSeeder implements CommandLineRunner {
         createResident(morador3, u201, ResidentType.OWNER);
         createResident(morador4, u202, ResidentType.OWNER);
         createResident(morador6, uC2_101, ResidentType.OWNER);
+        createResident(morador1, uC3_101, ResidentType.OWNER);
 
         // 5. ENCOMENDAS E HISTÓRICO
         Package pkg1 = createPackage("Amazon Brasil - Caixa Média", PackageStatus.RECEIVED, u101, morador1);
@@ -313,6 +324,27 @@ public class DemoDataSeeder implements CommandLineRunner {
         c.setIsActive(active);
         c.setPlanSelected(true);
         return condominiumRepository.save(c);
+    }
+
+    private void ensureSubscriptionExists(Condominium condo) {
+        if (condo == null || condo.getId() == null || condo.getBillingPlan() == null) {
+            return;
+        }
+        if (subscriptionRepository.findByCondominiumId(condo.getId()).isPresent()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        CondominiumSubscription sub = new CondominiumSubscription();
+        sub.setCondominium(condo);
+        sub.setBillingPlan(condo.getBillingPlan());
+        sub.setStatus(Boolean.TRUE.equals(condo.getIsActive()) ? SubscriptionStatus.ACTIVE : SubscriptionStatus.SUSPENDED);
+        sub.setBillingCycle(BillingCycle.MONTHLY);
+        sub.setStartedAt(now);
+        sub.setCurrentPeriodStart(now);
+        sub.setCurrentPeriodEnd(now.plusMonths(1));
+        sub.setAutoRenew(Boolean.TRUE);
+        sub.setUpdatedAt(now);
+        subscriptionRepository.save(sub);
     }
 
     private Sector createSector(String name, SectorStructuralType type, Condominium condo) {

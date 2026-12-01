@@ -125,22 +125,49 @@ public class AuthorizationServerConfig {
     @Bean
     public RegisteredClientRepository registeredClientRepository(
             PasswordEncoder passwordEncoder,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate,
+            org.springframework.core.env.Environment environment) {
 
         JdbcRegisteredClientRepository repository =
                 new JdbcRegisteredClientRepository(jdbcTemplate);
 
-        RegisteredClient existingClient =
-                repository.findByClientId(clientId);
+        upsertRegisteredClient(repository, passwordEncoder, clientId, clientSecret);
 
-        if (existingClient != null) {
-            return repository;
+        if (environment.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))) {
+            if (!"myclientid".equals(clientId)) {
+                upsertRegisteredClient(repository, passwordEncoder, "myclientid", "myclientsecret");
+            }
+            if (!"ancora-app".equals(clientId)) {
+                upsertRegisteredClient(repository, passwordEncoder, "ancora-app", clientSecret);
+            }
         }
 
+        return repository;
+    }
+
+    private void upsertRegisteredClient(
+            JdbcRegisteredClientRepository repository,
+            PasswordEncoder passwordEncoder,
+            String targetClientId,
+            String targetClientSecret) {
+
+        RegisteredClient existingClient =
+                repository.findByClientId(targetClientId);
+
+        if (existingClient != null
+                && existingClient.getClientSecret() != null
+                && passwordEncoder.matches(targetClientSecret, existingClient.getClientSecret())) {
+            return;
+        }
+
+        String recordId = existingClient != null
+                ? existingClient.getId()
+                : UUID.randomUUID().toString();
+
         RegisteredClient client = RegisteredClient
-                .withId(UUID.randomUUID().toString())
-                .clientId(clientId)
-                .clientSecret(passwordEncoder.encode(clientSecret))
+                .withId(recordId)
+                .clientId(targetClientId)
+                .clientSecret(passwordEncoder.encode(targetClientSecret))
                 .clientAuthenticationMethod(
                         ClientAuthenticationMethod.CLIENT_SECRET_BASIC
                 )
@@ -157,8 +184,6 @@ public class AuthorizationServerConfig {
                 .build();
 
         repository.save(client);
-
-        return repository;
     }
 
     @Bean
