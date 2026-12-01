@@ -41,6 +41,7 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-https://app.ancora.com}
       JWT_PRIVATE_KEY_PATH: ${JWT_PRIVATE_KEY_PATH:-/app/.secrets/jwt-private.pem}
       JWT_PUBLIC_KEY_PATH: ${JWT_PUBLIC_KEY_PATH:-/app/.secrets/jwt-public.pem}
+      SPRING_PROFILES_ACTIVE: ${APP_PROFILE:-prod}
     deploy:
       resources:
         limits:
